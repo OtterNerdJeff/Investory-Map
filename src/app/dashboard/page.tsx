@@ -385,7 +385,8 @@ export default function DashboardPage() {
     const item = modal?.item as Item | undefined;
     if (!item) return;
     try {
-      await api.items.returnItem(item.id, data);
+      const { returnedBy, ...rest } = data;
+      await api.items.returnItem(item.id, { ...rest, receivedBy: returnedBy });
       await refreshItems();
       setModal(null);
     } catch (e) { console.error(e); }
@@ -426,18 +427,22 @@ export default function DashboardPage() {
     try { await api.sections.renameRoom(sectionId, roomId, name); await refreshSections(); } catch (e) { console.error(e); }
   };
   const handleDeleteRoom = async (sectionId: string, roomId: string, redirectTo: string) => {
-    void redirectTo; // redirectTo is handled server-side or by items re-fetch
-    try { await api.sections.deleteRoom(sectionId, roomId); await refreshSections(); await refreshItems(); } catch (e) { console.error(e); }
+    try {
+      await api.sections.deleteRoom(sectionId, roomId, redirectTo);
+      await refreshSections();
+      await refreshItems();
+    } catch (e) { setNotice({ text: `Room not deleted. ${e instanceof Error ? e.message : ""}` }); }
   };
   const handleMoveRoom = async (fromSectionId: string, toSectionId: string, roomId: string) => {
-    // No dedicated API — implement as delete from old + add to new section
+    // No dedicated API: add to the new section, then delete from the old one.
+    // Items follow the room by name, so they are redirected to the same name.
     const room = sectionsRaw.find(s => s.id === fromSectionId)?.rooms.find(r => r.id === roomId);
     if (!room) return;
     try {
-      await api.sections.deleteRoom(fromSectionId, roomId);
       await api.sections.addRoom(toSectionId, room.name);
-      await refreshSections();
-    } catch (e) { console.error(e); }
+      await api.sections.deleteRoom(fromSectionId, roomId, room.name);
+    } catch (e) { setNotice({ text: `Room not moved. ${e instanceof Error ? e.message : ""}` }); }
+    await refreshSections();
   };
 
   // Compute stats from items (items have status/isLoaned/warrantyEnd/faults fields)

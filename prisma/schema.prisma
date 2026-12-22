@@ -156,6 +156,7 @@ model LoanEntry {
   dateIn         DateTime?
   receivedBy     String?
   returnLocation String?
+  returnNotes    String? // typed at return; `notes` holds the loan-out note
   status         String    @default("Active")
 
   @@index([itemId])

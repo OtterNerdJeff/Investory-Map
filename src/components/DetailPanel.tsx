@@ -63,6 +63,7 @@ interface LoanEntry {
   issuerSignature?: string | null;
   condition?: string | null;
   receivedBy?: string | null;
+  returnNotes?: string | null;
   status: string;
 }
 
@@ -563,6 +564,10 @@ export default function DetailPanel({
                   value={(ed.type as string) || ""}
                   onChange={e => setEd(d => ({ ...d, type: e.target.value }))}
                 >
+                  {/* Imported items can have a type that isn't in the school's list */}
+                  {typeof ed.type === "string" && ed.type && !itemTypes.includes(ed.type) && (
+                    <option value={ed.type}>{ed.type}</option>
+                  )}
                   {itemTypes.map(t => (
                     <option key={t} value={t}>{t}</option>
                   ))}
@@ -1058,7 +1063,10 @@ export default function DetailPanel({
                   <div style={{ fontSize: 10, color: "#64748b" }}>Received by: {l.receivedBy}</div>
                 )}
                 {l.notes && (
-                  <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>Notes: {l.notes}</div>
+                  <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>Loan notes: {l.notes}</div>
+                )}
+                {l.returnNotes && (
+                  <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>Return notes: {l.returnNotes}</div>
                 )}
                 {l.signature && (
                   <div style={{ marginTop: 4 }}>

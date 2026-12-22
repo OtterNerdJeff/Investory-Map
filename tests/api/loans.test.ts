@@ -188,6 +188,8 @@ describe("POST /api/items/[itemId]/loans — return", () => {
         action: "return",
         returnLocation: "STORE",
         condition: "Fair",
+        receivedBy: "Mei",
+        notes: "Missing HDMI cable",
       }),
     });
     const res = await POST_LOAN(req, {
@@ -202,12 +204,15 @@ describe("POST /api/items/[itemId]/loans — return", () => {
         status: "Returned",
         condition: "Fair",
         returnLocation: "STORE",
-        receivedBy: "Jeff",
+        receivedBy: "Mei",
+        returnNotes: "Missing HDMI cable",
       }),
     });
     // dateIn stamped on return
     const updateArgs = (prisma.loanEntry.update as any).mock.calls[0][0];
     expect(updateArgs.data.dateIn).toBeInstanceOf(Date);
+    // The note written at loan-out must survive.
+    expect(updateArgs.data).not.toHaveProperty("notes");
     expect(body.loanEntry.status).toBe("Returned");
   });
 });

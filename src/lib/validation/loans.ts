@@ -25,6 +25,7 @@ export const LoanReturnSchema = z.object({
   returnLocation: z.string().optional().default("Spare"),
   receivedBy: z.string().optional().nullable(),
   condition: z.enum(LOAN_CONDITIONS).optional().default("Good"),
+  notes: z.string().optional().nullable(),
 });
 
 // Discriminated union — zod picks the correct branch based on `action` and

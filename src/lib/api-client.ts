@@ -2,6 +2,13 @@ type FetchOptions = RequestInit & {
   schoolId?: string;
 };
 
+export interface ImportResult {
+  imported: number;
+  updated: number;
+  skipped: number;
+  changes: Array<{ label: string; fields: string[] }>;
+}
+
 async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
   const { schoolId, ...fetchOptions } = options;
   const url = new URL(path, window.location.origin);
@@ -77,10 +84,10 @@ export const api = {
         method: "PUT",
         body: JSON.stringify({ roomId, name }),
       }),
-    deleteRoom: (sectionId: string, roomId: string) =>
+    deleteRoom: (sectionId: string, roomId: string, redirectTo: string) =>
       apiFetch<unknown>(`/api/sections/${sectionId}/rooms`, {
         method: "DELETE",
-        body: JSON.stringify({ roomId }),
+        body: JSON.stringify({ roomId, redirectTo }),
       }),
     updateRoomOrder: (sectionId: string, roomId: string, sortOrder: number) =>
       apiFetch<unknown>(`/api/sections/${sectionId}/rooms`, {
@@ -121,10 +128,11 @@ export const api = {
   },
 
   import: {
-    csv: (items: unknown[]) =>
-      apiFetch<{ imported: number; skipped: number }>("/api/import", {
+    // With dryRun, reports what the import would do without saving anything.
+    csv: (items: unknown[], dryRun = false) =>
+      apiFetch<ImportResult>("/api/import", {
         method: "POST",
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ items, dryRun }),
       }),
   },
 

@@ -81,12 +81,18 @@ export default function SettingsModal({
   const otherSections = sectionsData.filter((s) => s.id !== selSecId);
 
   const handleDeleteRoom = (room: RoomData) => {
-    const redirect = window.prompt(
-      `Items in "${room.name}" will be moved to which room?\n(Leave blank for "Spare")`,
-      "Spare"
-    );
-    if (redirect === null) return;
-    onDeleteRoom(selSecId, room.id, redirect.trim() || "Spare");
+    const rooms = sectionsData.flatMap((s) => s.rooms).filter((r) => r.id !== room.id);
+    let message = `Items in "${room.name}" will be moved to which room?\n(Leave blank for "Spare")`;
+    let answer = "Spare";
+    while (true) {
+      const input = window.prompt(message, answer);
+      if (input === null) return;
+      answer = input.trim() || "Spare";
+      const wanted = answer.toLowerCase();
+      if (wanted === "spare" || rooms.some((r) => r.name.toLowerCase() === wanted)) break;
+      message = `There is no room called "${answer}".\nCheck the spelling, or leave blank for "Spare".`;
+    }
+    onDeleteRoom(selSecId, room.id, answer);
   };
 
   return (

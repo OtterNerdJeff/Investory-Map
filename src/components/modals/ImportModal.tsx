@@ -1,25 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { api } from "@/lib/api-client";
+import { api, type ImportResult } from "@/lib/api-client";
+import { readItemsCsv, type ImportRow } from "@/lib/import-csv";
 
-interface PreviewItem {
-  label: string;
-  assetCode: string;
-  type: string;
-  brand: string;
-  model: string;
-  serial: string;
-  location: string;
-  cost: string;
-  warrantyEnd: string;
-  status: string;
-  loanable: boolean;
-  remark: string;
-  comment: string;
-  isLoaned: boolean;
-  loanedTo: string;
-}
+const FIELD_NAMES: Record<string, string> = {
+  label: "name", assetCode: "asset code", warrantyEnd: "warranty",
+};
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 interface ImportModalProps {
   onSuccess: () => void;
@@ -27,70 +15,57 @@ interface ImportModalProps {
 }
 
 export default function ImportModal({ onSuccess, onClose }: ImportModalProps) {
-  const [preview, setPreview] = useState<PreviewItem[]>([]);
+  const [rows, setRows] = useState<ImportRow[]>([]);
+  const [badDates, setBadDates] = useState<string[]>([]);
+  // What the import will do, worked out by the server before anything is saved.
+  const [plan, setPlan] = useState<ImportResult | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
   const [err, setErr] = useState("");
-  const [importing, setImporting] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  const handle = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handle = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    const r = new FileReader();
-    r.onload = (ev) => {
-      try {
-        const text = ev.target?.result as string;
-        const lines = text.split("\n").filter(Boolean);
-        const hdrs = lines[0].split(",").map((h) => h.replace(/"/g, "").trim().toLowerCase());
-        const rows = lines
-          .slice(1)
-          .map((line) => {
-            const v = line.split(",").map((x) => x.replace(/"/g, "").trim());
-            const o: Record<string, string> = {};
-            hdrs.forEach((h, i) => (o[h] = v[i] || ""));
-            return {
-              label: o.label || o.name || "",
-              assetCode: o["asset code"] || o.assetcode || "",
-              type: o.type || "Projector",
-              brand: o.brand || "",
-              model: o.model || "",
-              serial: o.serial || "",
-              location: o.location || "Spare",
-              cost: o.cost || "0",
-              warrantyEnd: o["warranty end"] || "",
-              status: o.status || "Operational",
-              loanable: o.loanable === "Yes",
-              remark: o.remark || "",
-              comment: o.comment || "",
-              isLoaned: false,
-              loanedTo: "",
-            } as PreviewItem;
-          })
-          .filter((i) => i.label);
-        setPreview(rows);
-        setErr("");
-      } catch {
-        setErr("Failed to parse CSV.");
-      }
-    };
-    r.readAsText(f);
-  };
-
-  const [result, setResult] = useState<{ imported: number; skipped: number } | null>(null);
-
-  const handleImport = async () => {
-    setImporting(true);
+    setPlan(null);
+    setResult(null);
+    setBadDates([]);
+    setErr("");
+    let parsed: ReturnType<typeof readItemsCsv>;
     try {
-      const res = await api.import.csv(preview);
-      if (res.skipped > 0) {
-        setResult(res);
-      } else {
-        onSuccess();
-      }
+      parsed = readItemsCsv(await f.text());
     } catch {
-      setErr("Import failed. Please try again.");
+      setErr("This file could not be read. Check that it is a CSV file with a Label column.");
+      return;
+    }
+    if (parsed.items.length === 0) {
+      setErr("No items found in this file.");
+      return;
+    }
+    setBusy(true);
+    try {
+      setPlan(await api.import.csv(parsed.items, true));
+      setRows(parsed.items);
+      setBadDates(parsed.badDates);
+    } catch {
+      setErr("Could not check the file. Please try again.");
     } finally {
-      setImporting(false);
+      setBusy(false);
     }
   };
+
+  const handleImport = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      setResult(await api.import.csv(rows));
+    } catch {
+      setErr("Import failed. Nothing was saved. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const nothingToDo = plan !== null && plan.imported + plan.updated === 0;
 
   return (
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -110,45 +85,59 @@ export default function ImportModal({ onSuccess, onClose }: ImportModalProps) {
         </div>
         <input type="file" accept=".csv" onChange={handle} style={{ marginBottom: 10 }} />
         {err && <div style={{ color: "#dc2626", fontSize: 11, marginBottom: 8 }}>{err}</div>}
+        {busy && !plan && <div style={{ fontSize: 11, color: "#64748b", marginBottom: 8 }}>Checking file...</div>}
         {result && (
           <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 11, color: "#16a34a", marginBottom: 4 }}>
-              {result.imported} item{result.imported !== 1 ? "s" : ""} imported
-            </div>
-            <div style={{ fontSize: 11, color: "#f59e0b", marginBottom: 6 }}>
-              {result.skipped} duplicate{result.skipped !== 1 ? "s" : ""} skipped (matching serial numbers)
+            <div style={{ fontSize: 11, color: "#16a34a", marginBottom: 6 }}>
+              Done. {plural(result.imported, "item")} added, {result.updated} updated, {result.skipped} already up to date.
             </div>
             <button className="btn btn-primary" style={{ width: "100%" }} onClick={onSuccess}>
               Done
             </button>
           </div>
         )}
-        {!result && preview.length > 0 && (
+        {!result && plan && (
           <div>
-            <div style={{ fontSize: 11, color: "#16a34a", marginBottom: 6 }}>{preview.length} items ready</div>
-            <div style={{ maxHeight: 150, overflow: "auto", marginBottom: 10 }}>
-              {preview.slice(0, 8).map((i, idx) => (
-                <div key={idx} style={{ fontSize: 10, color: "#475569", padding: "2px 0" }}>
-                  {i.label} — {i.brand} {i.model} @ {i.location}
-                </div>
-              ))}
-              {preview.length > 8 && (
-                <div style={{ fontSize: 10, color: "#94a3b8" }}>...+{preview.length - 8} more</div>
-              )}
+            <div style={{ fontSize: 11, color: "#475569", marginBottom: 6, lineHeight: 1.6 }}>
+              <div style={{ color: "#16a34a" }}>{plural(plan.imported, "new item")} will be added</div>
+              <div style={{ color: "#4338ca" }}>{plural(plan.updated, "existing item")} will be updated</div>
+              <div>{plural(plan.skipped, "row")} already in the system, no change</div>
             </div>
-            <button
-              className="btn btn-primary"
-              style={{ width: "100%", marginBottom: 6 }}
-              onClick={handleImport}
-              disabled={importing}
-            >
-              {importing ? "Importing..." : `Import ${preview.length} Items`}
-            </button>
+            {badDates.length > 0 && (
+              <div style={{ fontSize: 10, color: "#d97706", marginBottom: 6 }}>
+                Warranty date not understood for: {badDates.slice(0, 5).join(", ")}
+                {badDates.length > 5 ? ` and ${badDates.length - 5} more` : ""}. Use a date like 2027-06-15.
+              </div>
+            )}
+            {plan.changes.length > 0 && (
+              <div style={{ maxHeight: 150, overflow: "auto", marginBottom: 6 }}>
+                {plan.changes.map((c, idx) => (
+                  <div key={idx} style={{ fontSize: 10, color: "#475569", padding: "2px 0" }}>
+                    {c.label}: {c.fields.map((f) => FIELD_NAMES[f] ?? f).join(", ")}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ fontSize: 10, color: "#94a3b8", marginBottom: 10 }}>
+              Room, status and loan details of existing items are never changed by an import.
+            </div>
+            {!nothingToDo && (
+              <button
+                className="btn btn-primary"
+                style={{ width: "100%", marginBottom: 6 }}
+                onClick={handleImport}
+                disabled={busy}
+              >
+                {busy ? "Importing..." : "Import"}
+              </button>
+            )}
           </div>
         )}
-        <button className="btn" onClick={onClose} style={{ width: "100%" }}>
-          Cancel
-        </button>
+        {!result && (
+          <button className="btn" onClick={onClose} style={{ width: "100%" }}>
+            Cancel
+          </button>
+        )}
       </div>
     </div>
   );

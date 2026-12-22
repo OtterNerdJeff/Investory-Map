@@ -23,6 +23,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     room: {
       findFirst: vi.fn(),
+      findMany: vi.fn(),
       aggregate: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("@/lib/prisma", () => ({
 import { requireSession } from "@/lib/auth-guard";
 import { prisma } from "@/lib/prisma";
 import { GET, POST } from "@/app/api/sections/route";
+import { DELETE as DELETE_ROOM } from "@/app/api/sections/[sectionId]/rooms/route";
 import { DELETE as DELETE_SECTION } from "@/app/api/sections/[sectionId]/route";
 
 describe("GET /api/sections", () => {
@@ -272,5 +274,44 @@ describe("DELETE /api/sections/[sectionId]", () => {
     expect(tx.section.delete).toHaveBeenCalledWith({
       where: { id: "sec_1" },
     });
+  });
+});
+
+describe("DELETE /api/sections/[sectionId]/rooms", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (requireSession as any).mockResolvedValue({ id: "u1", role: "SCHOOL_ADMIN", schoolId: "sch_1" });
+    (prisma.section.findFirst as any).mockResolvedValue({ id: "sec_1", schoolId: "sch_1" });
+    (prisma.room.findFirst as any).mockResolvedValue({ id: "r1", name: "Old Room", sectionId: "sec_1" });
+    (prisma.room.findMany as any).mockResolvedValue([{ name: "HALL" }, { name: "Spare" }]);
+    (prisma.$transaction as any).mockImplementation(async (fn: any) => fn(prisma));
+  });
+
+  const del = (redirectTo?: string) =>
+    DELETE_ROOM(
+      new NextRequest("http://localhost/api/sections/sec_1/rooms", {
+        method: "DELETE",
+        body: JSON.stringify({ roomId: "r1", redirectTo }),
+      }),
+      { params: Promise.resolve({ sectionId: "sec_1" }) }
+    );
+
+  it("moves items to the chosen room, using the room's real spelling", async () => {
+    expect((await del(" hall ")).status).toBe(200);
+    expect(prisma.item.updateMany).toHaveBeenCalledWith({
+      where: { schoolId: "sch_1", locationName: "Old Room" },
+      data: { locationName: "HALL" },
+    });
+  });
+
+  it("rejects an unknown room and deletes nothing", async () => {
+    expect((await del("Nowhere")).status).toBe(400);
+    expect(prisma.item.updateMany).not.toHaveBeenCalled();
+    expect(prisma.room.delete).not.toHaveBeenCalled();
+  });
+
+  it("falls back to Spare when no room is given", async () => {
+    expect((await del()).status).toBe(200);
+    expect((prisma.item.updateMany as any).mock.calls[0][0].data).toEqual({ locationName: "Spare" });
   });
 });

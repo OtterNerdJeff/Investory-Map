@@ -156,11 +156,25 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
 
+    // Items must land in a room that exists, or they vanish from the room map.
+    const wanted = input.redirectTo.trim() || "Spare";
+    const others = await prisma.room.findMany({
+      where: { section: { schoolId: section.schoolId }, id: { not: room.id } },
+      select: { name: true },
+    });
+    const target =
+      others.find((r) => r.name === wanted) ??
+      others.find((r) => r.name.toLowerCase() === wanted.toLowerCase());
+    if (!target && wanted !== "Spare") {
+      return NextResponse.json({ error: `Room "${wanted}" was not found` }, { status: 400 });
+    }
+    const redirectTo = target?.name ?? "Spare";
+
     // Atomic: redirect items + delete room.
     await prisma.$transaction(async (tx) => {
       await tx.item.updateMany({
         where: { schoolId: section.schoolId, locationName: room.name },
-        data: { locationName: input.redirectTo },
+        data: { locationName: redirectTo },
       });
       await tx.room.delete({ where: { id: input.roomId } });
     });

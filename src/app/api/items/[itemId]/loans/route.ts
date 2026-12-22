@@ -91,9 +91,10 @@ export async function POST(req: NextRequest, { params }: Params) {
           data: {
             status: "Returned",
             dateIn: new Date(),
-            receivedBy: input.receivedBy ?? user.name,
+            receivedBy: input.receivedBy?.trim() || user.name,
             condition: input.condition,
             returnLocation: input.returnLocation,
+            returnNotes: input.notes?.trim() || null,
           },
         });
       }

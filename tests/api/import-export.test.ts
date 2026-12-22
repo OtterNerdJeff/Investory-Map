@@ -13,8 +13,10 @@ vi.mock("@/lib/prisma", () => {
     item: {
       createMany: vi.fn(),
       findMany: vi.fn(),
+      update: vi.fn(),
     },
     fault: { count: vi.fn() },
+    $transaction: vi.fn(async (ops: unknown[]) => Promise.all(ops)),
   };
   return { prisma: prismaMock };
 });
@@ -56,7 +58,7 @@ describe("POST /api/import", () => {
     const data = await res.json();
 
     expect(res.status).toBe(201);
-    expect(data).toEqual({ imported: 3, skipped: 0 });
+    expect(data).toMatchObject({ imported: 3, updated: 0, skipped: 0 });
     expect(prisma.item.createMany).toHaveBeenCalledOnce();
   });
 
@@ -92,6 +94,104 @@ describe("POST /api/import", () => {
     expect(res.status).toBe(400);
     expect(data.error).toBe("No items provided");
     expect(prisma.item.createMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/import — matching existing items", () => {
+  const existing = {
+    id: "item1", label: "P1", assetCode: "NIL", type: "Projector", brand: "Epson",
+    model: null, serial: "SN1", locationName: "HALL", cost: 1200,
+    warrantyEnd: new Date("2027-06-15"), loanable: false, remark: "line 1\nline 2", comment: null,
+  };
+  const same = {
+    label: "P1", assetCode: "NIL", type: "Projector", brand: "Epson", model: "",
+    serial: "SN1", location: "HALL", cost: "1200.00", warrantyEnd: "2027-06-15",
+    status: "Operational", loanable: false, remark: "line 1\r\nline 2", comment: "",
+  };
+  const mock = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+
+  const run = async (inDb: unknown[], items: unknown[], extra = {}) => {
+    mock(prisma.item.findMany).mockResolvedValue(inDb);
+    mock(prisma.item.createMany).mockImplementation(async (a: { data: unknown[] }) => ({ count: a.data.length }));
+    const res = await POST(
+      new NextRequest("http://localhost/api/import", {
+        method: "POST",
+        body: JSON.stringify({ items, ...extra }),
+      })
+    );
+    return res.json();
+  };
+  const created = () => mock(prisma.item.createMany).mock.calls[0]?.[0].data ?? [];
+  const updates = () => mock(prisma.item.update).mock.calls.map((c) => c[0]);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mock(requireSession).mockResolvedValue(adminUser);
+  });
+
+  it("skips unchanged items and creates only the new one, with type and warranty", async () => {
+    const data = await run([existing], [
+      same,
+      { ...same, label: "New", serial: "SN2", type: "iPad", warrantyEnd: "2028-01-02" },
+    ]);
+    expect(data).toMatchObject({ imported: 1, updated: 0, skipped: 1 });
+    expect(created()).toHaveLength(1);
+    expect(created()[0]).toMatchObject({
+      label: "New", type: "iPad", warrantyEnd: new Date("2028-01-02"), schoolId: "sch_1",
+    });
+  });
+
+  it("updates changed details but never room or status, and blanks erase nothing", async () => {
+    const data = await run([existing], [
+      { ...same, brand: "Sony", remark: "", warrantyEnd: "", location: "Spare", status: "Faulty", loanable: null },
+    ]);
+    expect(data).toMatchObject({ imported: 0, updated: 1, skipped: 0 });
+    expect(updates()).toEqual([{ where: { id: "item1" }, data: { brand: "Sony" } }]);
+  });
+
+  it("matches items without a serial by label and asset code, one row per item", async () => {
+    const noSerial = { ...existing, serial: null, label: "Cable", assetCode: null };
+    const row = { ...same, serial: "", label: "Cable", assetCode: "" };
+    const data = await run([noSerial], [row, row]);
+    expect(data).toMatchObject({ imported: 1, updated: 0, skipped: 1 });
+  });
+
+  it("treats NIL-style serials as no serial", async () => {
+    const data = await run([], [
+      { ...same, label: "A", serial: "NIL" },
+      { ...same, label: "B", serial: "n/a" },
+    ]);
+    expect(data).toMatchObject({ imported: 2, skipped: 0 });
+  });
+
+  it("tells apart items that share a serial by label", async () => {
+    const data = await run(
+      [existing, { ...existing, id: "item2", label: "P2" }],
+      [{ ...same, label: "P2", brand: "Sony" }, same]
+    );
+    expect(data).toMatchObject({ imported: 0, updated: 1, skipped: 1 });
+    expect(updates()[0].where).toEqual({ id: "item2" });
+  });
+
+  it("fills in a serial added to an item that had none", async () => {
+    const data = await run([{ ...existing, serial: null }], [{ ...same, serial: "SN9" }]);
+    expect(data).toMatchObject({ imported: 0, updated: 1 });
+    expect(updates()[0].data).toEqual({ serial: "SN9" });
+  });
+
+  it("ignores characters that Excel damaged", async () => {
+    const data = await run(
+      [{ ...existing, type: "📦 Others", assetCode: "0012345" }],
+      [{ ...same, type: "?? Others", assetCode: "12345" }]
+    );
+    expect(data).toMatchObject({ imported: 0, updated: 0, skipped: 1 });
+  });
+
+  it("reports what would happen without writing on a dry run", async () => {
+    const data = await run([existing], [{ ...same, brand: "Sony" }, { ...same, label: "N", serial: "SN2" }], { dryRun: true });
+    expect(data).toMatchObject({ imported: 1, updated: 1, skipped: 0, changes: [{ label: "P1", fields: ["brand"] }] });
+    expect(prisma.item.createMany).not.toHaveBeenCalled();
+    expect(prisma.item.update).not.toHaveBeenCalled();
   });
 });
 

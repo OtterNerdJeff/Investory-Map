@@ -123,7 +123,7 @@ prisma/
 ├── schema.prisma                     # Full schema — School, User, Item, Section, Room, Fault, Repair, LoanEntry, MoveLogEntry
 └── seed.ts                           # Creates super admin + demo school + 3 user accounts
 tests/
-└── api/                              # Vitest tests — 109 tests across 12 files
+└── api/                              # Vitest tests — 129 tests across 13 files
 retheme.py                            # One-shot script used to migrate dark → light theme colours
 railway.toml                          # Railway build + start config
 ```
@@ -263,7 +263,7 @@ Admins can still set `"Condemned"` by hand in the edit form, with no document (c
 `status: "Condemned"` stamps `condemnedAt` (cleared if restored). The dashboard splits `items` into `activeItems` (room map, list, stats, loans, faults, reports) and condemned items, which load separately from `GET /api/condemned` into the Condemned Items tab. `GET /api/condemned` first calls `purgeExpiredCondemned()`, which deletes items condemned over 5 years ago plus their S3 files (a document shared with an unexpired item is kept).
 
 ### Loan location override
-`POST /api/items/[itemId]/loans` with `action: "loan-out"` sets `item.location = borrowerName` and `item.isLoaned = true`. `action: "return"` sets `item.location = returnLocation` and `item.isLoaned = false`.
+`POST /api/items/[itemId]/loans` with `action: "loan-out"` sets `item.location = borrowerName` and `item.isLoaned = true`. `action: "return"` sets `item.location = returnLocation` and `item.isLoaned = false`. The return note is stored in `LoanEntry.returnNotes`; `notes` is the loan-out note.
 
 ### Multi-select
 `selectedItems: Set<string>` in dashboard state. ✓ button on each chip calls `onToggleSelect(id, shiftHeld)`. When set is non-empty, a fixed action bar appears at the bottom of the screen. `BulkMoveModal` sends individual `api.items.move()` calls in sequence.
@@ -276,6 +276,12 @@ Each of the 9 cards in `StatsBar` calls `onClickStat(label)`. `handleStatClick` 
 
 ### CSV export
 `onExportCSV` creates a temporary `<a>` element pointing to `/api/export` and programmatically clicks it. The route returns `Content-Disposition: attachment; filename=inventory.csv`.
+
+### CSV import
+`src/lib/import-csv.ts` parses the file in the browser; `src/lib/import-match.ts` matches rows to existing items on the server (serial, then label + asset code when there is no serial). Matched items get **details only** updated: room, status and loan info are never changed by an import, and blank cells never erase values (client decision, feedback round 5). `POST /api/import` with `dryRun: true` returns the counts without saving; `ImportModal` shows them before importing.
+
+### Deleting a room
+`DELETE /api/sections/[sectionId]/rooms` takes `redirectTo`, which must be an existing room or "Spare". Moving a room to another section adds it there first, then deletes the old one with `redirectTo` set to the same name so its items stay with it.
 
 ### Change password
 Header shows a clickable `👤 Name` button → opens `ChangePasswordModal`. The modal POSTs to `PUT /api/profile` with `{ currentPassword, newPassword }`. The route bcrypt-verifies the current password before hashing and saving the new one.
@@ -312,7 +318,7 @@ npm install          # also runs: prisma generate (postinstall)
 npx prisma db push   # sync schema to local DB (no migration files needed in dev)
 npx prisma db seed   # create demo accounts
 npm run dev          # start Next.js dev server
-npm test             # run Vitest test suite (109 tests)
+npm test             # run Vitest test suite (129 tests)
 npx tsc --noEmit     # type check
 npm run build        # production build check
 ```

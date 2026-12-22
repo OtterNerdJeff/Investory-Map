@@ -39,9 +39,10 @@ export async function GET(req: NextRequest) {
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
       .join("\n");
 
-    return new NextResponse(csv, {
+    // The leading byte order mark makes Excel read the file as UTF-8.
+    return new NextResponse("\uFEFF" + csv, {
       headers: {
-        "Content-Type": "text/csv",
+        "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="InvestoryMap_${new Date().toISOString().slice(0, 10)}.csv"`,
       },
     });
